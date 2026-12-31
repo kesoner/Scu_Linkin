@@ -21,10 +21,10 @@ DNS 生效後，`sculinkin.xuyuzu.online` 必須解析到該伺服器，才能�
 ```bash
 git clone https://github.com/kesoner/Scu_Linkin.git
 cd Scu_Linkin
-cp .env.example .env
+cp .env.example web/.env.local
 ```
 
-編輯 `.env`，換成長且不重複的管理員密碼與驗證密鑰。
+編輯 `web/.env.local`（`docker-compose.yml` 從這個檔案讀取設定），換成長且不重複的管理員密碼與驗證密鑰。
 
 ## 4. 啟動
 
