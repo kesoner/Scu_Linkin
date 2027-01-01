@@ -1,9 +1,10 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 
 const cookieName = "linkin_admin";
+const sessionSeconds = 60 * 60 * 8;
 
 function configuration() {
   const password = process.env.LINKIN_ADMIN_PASSWORD;
@@ -11,8 +12,30 @@ function configuration() {
   return password && secret ? { password, secret } : null;
 }
 
-function signature(secret: string) {
-  return createHmac("sha256", secret).update("linkin-admin-v1").digest("hex");
+function sign(secret: string, payload: string) {
+  return createHmac("sha256", secret).update(`linkin-admin-v2.${payload}`).digest("base64url");
+}
+
+function safeEqual(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+// Token format: <expiresAt>.<nonce>.<signature>. Each login gets a new token
+// that stops working after eight hours, instead of one fixed value forever.
+function createToken(secret: string) {
+  const expiresAt = Math.floor(Date.now() / 1000) + sessionSeconds;
+  const payload = `${expiresAt}.${randomBytes(16).toString("base64url")}`;
+  return `${payload}.${sign(secret, payload)}`;
+}
+
+function tokenIsValid(secret: string, token: string) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const [expiresAt, nonce, signature] = parts;
+  if (!/^\d+$/.test(expiresAt) || Number(expiresAt) < Math.floor(Date.now() / 1000)) return false;
+  return safeEqual(signature, sign(secret, `${expiresAt}.${nonce}`));
 }
 
 export function isAuthConfigured() {
@@ -23,14 +46,13 @@ export async function isAdmin() {
   const config = configuration();
   if (!config) return false;
   const token = (await cookies()).get(cookieName)?.value;
-  if (!token || token.length !== signature(config.secret).length) return false;
-  return timingSafeEqual(Buffer.from(token), Buffer.from(signature(config.secret)));
+  return Boolean(token && tokenIsValid(config.secret, token));
 }
 
 export async function createAdminSession() {
   const config = configuration();
   if (!config) return false;
-  (await cookies()).set(cookieName, signature(config.secret), { httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 8 });
+  (await cookies()).set(cookieName, createToken(config.secret), { httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production", maxAge: sessionSeconds });
   return true;
 }
 
@@ -41,7 +63,5 @@ export async function clearAdminSession() {
 export function passwordMatches(input: string) {
   const config = configuration();
   if (!config) return false;
-  const expected = Buffer.from(config.password);
-  const received = Buffer.from(input);
-  return expected.length === received.length && timingSafeEqual(expected, received);
+  return safeEqual(config.password, input);
 }
